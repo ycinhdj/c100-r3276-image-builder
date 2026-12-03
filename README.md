@@ -95,8 +95,9 @@ Other useful options (`bash ./build.sh --help` lists all of them):
 2. Wait until the board **powers itself off**. Do not cut power before then.
 3. Power on again and complete the Ubuntu setup.
 
-The OS runs from microSD. Only the bootloader content in eMMC is changed. To
-completely reinstall eMMC over USB recovery mode, see
+The OS runs from microSD. Only the bootloader content in eMMC is changed. The
+image cannot be written to eMMC directly. To install the system on eMMC over USB
+recovery mode, from `git clone` to first login, see
 [`docs/EMMC.md`](docs/EMMC.md).
 
 > Only for the OKdo Nano C100 / Jetson Nano (T210). Back up eMMC data first.
