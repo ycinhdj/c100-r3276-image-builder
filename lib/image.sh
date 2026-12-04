@@ -41,16 +41,13 @@ install_c100_payload() {
     sudo ln -sfn /lib/systemd/system/c100-bootupd_oem.service \
         "$root/etc/systemd/system/nv-oem-config.target.wants/c100-bootupd_oem.service"
 
-    sudo install -m 0644 "$REPO_DIR/data/nv_boot_control.conf" "$root/etc/nv_boot_control.conf"
+    install_c100_boot_data "$root" sudo
+    # The microSD system boots with NVIDIA's QSPI boot-control settings;
+    # nv_boot_control.service swaps in the C100 (eMMC) ones before oem-config,
+    # which would otherwise try to update a QSPI flash the C100 does not have.
     sudo install -m 0644 "$REPO_DIR/data/nv_boot_control.conf" "$root/usr/local/share/nv_boot_control.conf"
-    sudo install -m 0644 "$REPO_DIR/data/nv_boot_control.service" "$root/etc/systemd/system/nv_boot_control.service"
     sudo ln -sfn ../nv_boot_control.service \
         "$root/etc/systemd/system/nv-oem-config.target.wants/nv_boot_control.service"
-    sudo install -m 0644 "$REPO_DIR/data/tegra210-p3448-common-sdmmc3.dtbo" \
-        "$root/boot/tegra210-p3448-common-sdmmc3.dtbo"
-    sudo install -m 0644 "$REPO_DIR/data/tegra210-porg-p3448-emc-a00.dtbo" \
-        "$root/boot/tegra210-porg-p3448-emc-a00.dtbo"
-    sudo install -m 0644 "$REPO_DIR/data/u-boot-preboot.scr" "$root/u-boot-preboot.scr"
 
     [[ -f "$extlinux" ]] || die "Generated image has no extlinux configuration."
     if grep -Eq 'root=/dev/mmcblk[0-9]+p[0-9]+' "$extlinux"; then
@@ -73,7 +70,7 @@ META
 create_sd_image() {
     RAW_IMAGE="$OUTPUT_DIR/$IMAGE_NAME"
     XZ_IMAGE="$RAW_IMAGE.xz"
-    rm -f -- "$RAW_IMAGE" "$XZ_IMAGE" "$RAW_IMAGE.sha256" "$XZ_IMAGE.sha256"
+    rm -f -- "$RAW_IMAGE" "$XZ_IMAGE"
 
     log "Creating the Jetson Linux microSD image"
     (
@@ -100,17 +97,10 @@ create_sd_image() {
     MOUNT_DIR=""
     trap - EXIT
 
-    log "Compressing and checksumming the image"
+    log "Compressing the image"
     xz -T0 -6 --keep "$RAW_IMAGE"
-    (
-        cd "$OUTPUT_DIR" || exit 1
-        sha256sum "$IMAGE_NAME" > "$IMAGE_NAME.sha256"
-        sha256sum "$IMAGE_NAME.xz" > "$IMAGE_NAME.xz.sha256"
-    )
-
     if ((KEEP_RAW == 0)); then
         rm -f -- "$RAW_IMAGE"
     fi
-
-    [[ -s "$XZ_IMAGE" && -s "$XZ_IMAGE.sha256" ]] || die "Compressed image output is incomplete."
+    [[ -s "$XZ_IMAGE" ]] || die "Compressed image output is incomplete."
 }

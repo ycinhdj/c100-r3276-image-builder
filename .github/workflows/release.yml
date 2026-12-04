@@ -84,111 +84,81 @@ jobs:
           source config/release.env
           out="$BUILD_ROOT/output"
           assets="$BUILD_ROOT/assets"
-          mkdir -p "$assets"
-          # Free the build workspace before copying anything large.
+          # Free the build workspace before moving anything large.
           sudo rm -rf --one-file-system "$BUILD_ROOT/work"
-
-          mv "$out/$IMAGE_NAME.xz" "$out/$IMAGE_NAME.xz.sha256" "$assets/"
-          [[ -f "$out/$IMAGE_NAME.sha256" ]] && mv "$out/$IMAGE_NAME.sha256" "$assets/"
-          # Boot files for flashing eMMC with NVIDIA's flash.sh, the U-Boot
-          # source they are built from, and the c100-bootupd package.
-          mv "$out/$BOOT_FILES_NAME.tar.gz" "$out/$BOOT_FILES_NAME.tar.gz.sha256" \
-             "$out/$UBOOT_SOURCE_NAME.tar.xz" "$out/$UBOOT_SOURCE_NAME.tar.xz.sha256" \
-             "$out"/c100-bootupd_*_all.deb "$out"/c100-bootupd_*_all.deb.sha256 "$assets/"
+          mkdir -p "$assets"
+          mv "$out"/* "$assets/"
           cp "$BUILD_ROOT/downloads/downloaded-files.sha256" "$assets/nvidia-archives.sha256"
-          curl -fsSL "$NVIDIA_LICENSE_PAGE" -o "$assets/NVIDIA-Tegra-Software-License-Agreement.txt"
 
-          # GitHub release assets are limited to 2 GiB each.
-          size=$(stat -c %s "$assets/$IMAGE_NAME.xz")
-          echo "Compressed image: $size bytes"
-          if (( size > 2000 * 1024 * 1024 )); then
-            (cd "$assets" && split -b 1900M -d -a 2 "$IMAGE_NAME.xz" "$IMAGE_NAME.xz.part" \
-              && rm "$IMAGE_NAME.xz")
-            echo "SPLIT=1" >> "$GITHUB_ENV"
-          fi
+          # GitHub release assets are limited to 2 GiB each: split larger ones.
+          # SHA256SUMS keeps the checksum of the joined file.
+          split_files=()
+          for file in "$assets"/*; do
+            if (( $(stat -c %s "$file") > 2000 * 1024 * 1024 )); then
+              name=$(basename "$file")
+              (cd "$assets" && split -b 1900M -d -a 2 "$name" "$name.part" && rm "$name")
+              split_files+=("$name")
+            fi
+          done
+          echo "SPLIT_FILES=${split_files[*]}" >> "$GITHUB_ENV"
           ls -l "$assets"
 
       - name: Write release notes
         run: |
           source config/release.env
           assets="$BUILD_ROOT/assets"
-          xz_sha=$(awk '{print $1}' "$assets/$IMAGE_NAME.xz.sha256")
-          raw_sha=$(awk '{print $1}' "$assets/$IMAGE_NAME.sha256" 2>/dev/null || true)
-          boot_sha=$(awk '{print $1}' "$assets/$BOOT_FILES_NAME.tar.gz.sha256")
-          src_sha=$(awk '{print $1}' "$assets/$UBOOT_SOURCE_NAME.tar.xz.sha256")
-          deb=$(cd "$assets" && ls c100-bootupd_*_all.deb)
-          deb_sha=$(awk '{print $1}' "$assets/$deb.sha256")
-          if [[ "${SPLIT:-0}" == 1 ]]; then
-            get="The image is split into parts because of GitHub's 2 GiB file limit. Download every \`$IMAGE_NAME.xz.partNN\` file, then join them:
-
-          \`\`\`bash
-          cat $IMAGE_NAME.xz.part* > $IMAGE_NAME.xz
-          sha256sum -c $IMAGE_NAME.xz.sha256
-          \`\`\`
-
-          On Windows: \`copy /b $IMAGE_NAME.xz.part00 + $IMAGE_NAME.xz.part01 $IMAGE_NAME.xz\` (list every part in order)."
-          else
-            get="Download \`$IMAGE_NAME.xz\` and check it:
-
-          \`\`\`bash
-          sha256sum -c $IMAGE_NAME.xz.sha256
-          \`\`\`"
+          repo="https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}"
+          checksums=$(awk '{printf "| `%s` | `%s` |\n", $2, $1}' "$assets/SHA256SUMS")
+          if [[ -n "${SPLIT_FILES:-}" ]]; then
+            join="Files over GitHub's 2 GiB limit are split into \`.partNN\` pieces: download every piece, then join them (\`cat NAME.part* > NAME\`; on Windows \`copy /b NAME.part00 + NAME.part01 NAME\`). Split here: \`${SPLIT_FILES// /\`, \`}\`."
           fi
           cat > "$BUILD_ROOT/notes.md" <<NOTES
-          Bootable **Jetson Linux $JETSON_LINUX_RELEASE** (Ubuntu 18.04, the base of JetPack $JETPACK_RELEASE) microSD image for the **OKdo Nano C100**, built by GitHub Actions from commit ${GITHUB_SHA:0:7} with \`build.sh\`.
+          **Jetson Linux $JETSON_LINUX_RELEASE** (Ubuntu 18.04, the base of JetPack $JETPACK_RELEASE) for the **OKdo Nano C100**, built by GitHub Actions from commit ${GITHUB_SHA:0:7}.
 
-          ## Download
+          | I want to | Download |
+          | --- | --- |
+          | Run Linux from a microSD card (simplest) | \`$IMAGE_NAME.xz\` |
+          | Install Linux on the eMMC | \`$FLASH_KIT_NAME.tar.xz\` |
+          | Use my own NVIDIA BSP, or update only the bootloader | \`$BOOT_FILES_NAME.tar.gz\` |
 
-          $get
+          Check downloads with \`sha256sum -c SHA256SUMS --ignore-missing\`. ${join:-}
 
-          Flash the \`.img.xz\` with balenaEtcher, Raspberry Pi Imager or \`xzcat $IMAGE_NAME.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress\`.
+          ## microSD image
+
+          Write \`$IMAGE_NAME.xz\` to a card with balenaEtcher, Raspberry Pi Imager or \`xzcat $IMAGE_NAME.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress\`. Insert it and power on: a first-boot service writes the C100 bootloader into eMMC, then the board **powers itself off**. Power it on again and complete the Ubuntu setup. The microSD card boots before eMMC ([boot order]($repo/docs/BOOT-ORDER.md)).
+
+          ## eMMC flash kit
+
+          Erases the eMMC and installs the same system there, from any x86-64 Linux computer, with nothing else to download or build:
+
+          \`\`\`bash
+          tar xf $FLASH_KIT_NAME.tar.xz && cd $FLASH_KIT_NAME
+          sudo ./flash-c100.sh      # with the C100 in USB recovery mode
+          \`\`\`
+
+          Its README covers recovery mode and first boot; see also [docs/EMMC.md]($repo/docs/EMMC.md). It is NVIDIA's mass-flash package (\`nvmassflashgen.sh\`) for the P3448-0002 module, with the C100 U-Boot and boot data built in: the same result as c100-bootupd's \`make flash\` plus \`make flash-data\`.
+
+          ## Boot files
+
+          The patched U-Boot, its signed LNX image, the C100 boot data and the c100-bootupd package, with an \`install.sh\` helper, for flashing with your own R32.7.6 BSP or replacing only the bootloader. See the README inside.
+
+          > Only for the OKdo Nano C100 (Jetson Nano T210). Not tested on hardware. Back up eMMC data first.
+
+          JetPack SDK components (CUDA, cuDNN, TensorRT, VPI, DeepStream) are not preinstalled: \`sudo apt update && sudo apt install nvidia-jetpack\`.
+
+          ## Contents and licenses
+
+          - NVIDIA Jetson Linux $JETSON_LINUX_RELEASE BSP and sample root filesystem with the PCN211181 overlay (\`nvidia-archives.sha256\` lists the exact archives), under the **NVIDIA Tegra Software License Agreement** (\`$NVIDIA_LICENSE_NAME\`, also inside each archive). By downloading or using these files you agree to its terms. NVIDIA binaries are unmodified.
+          - [c100-bootupd](https://github.com/LetsOKdo/c100-bootupd) $C100_BOOTUPD_VERSION at \`${C100_BOOTUPD_COMMIT:0:12}\` (GPL-3.0-or-later) by ZHANG Yuntian (Radxa) and LetsOKdo, with the patches in \`patches/c100-bootupd/\`.
+          - U-Boot (GPL-2.0-or-later) with the C100 patches; corresponding source: \`$UBOOT_SOURCE_NAME.tar.xz\`.
+          - Files changed or added in the root filesystem: \`/etc/nv_boot_control.conf\`, \`/etc/systemd/system/nv_boot_control.service\`, two C100 device-tree overlays in \`/boot\` and \`/u-boot-preboot.scr\`. The microSD image also gets its root device set to \`/dev/mmcblk0p1\` in \`/boot/extlinux/extlinux.conf\`, the \`c100-bootupd\` package and its systemd units, \`/usr/local/share/nv_boot_control.conf\` and \`/etc/c100-image-release\`.
+          - The builder scripts are MIT.
+
+          ## SHA-256
 
           | File | SHA-256 |
           | --- | --- |
-          | \`$IMAGE_NAME.xz\` | \`$xz_sha\` |
-          | \`$IMAGE_NAME\` (uncompressed) | \`${raw_sha:-n/a}\` |
-          | \`$BOOT_FILES_NAME.tar.gz\` | \`$boot_sha\` |
-          | \`$UBOOT_SOURCE_NAME.tar.xz\` | \`$src_sha\` |
-          | \`$deb\` | \`$deb_sha\` |
-
-          ## First boot
-
-          1. Insert the card and power on. A first-boot service writes the C100 bootloader into eMMC.
-          2. Wait until the board **powers itself off**. Do not cut power before then.
-          3. Power on again and complete the Ubuntu setup.
-
-          > Only for the OKdo Nano C100 / Jetson Nano (T210). Back up eMMC data first.
-
-          The JetPack SDK components (CUDA, cuDNN, TensorRT, VPI, DeepStream) are not preinstalled. Add them after the first boot with \`sudo apt update && sudo apt install nvidia-jetpack\`. The microSD card boots before eMMC; see [docs/BOOT-ORDER.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/BOOT-ORDER.md) to run a system from eMMC, from microSD or both.
-
-          ## Boot files for direct eMMC flashing
-
-          \`$BOOT_FILES_NAME.tar.gz\` holds the patched C100 U-Boot, the signed LNX image and the C100 boot data (device-tree overlays, U-Boot preboot script, \`nv_boot_control\` files), built in the same run as the image. With it, a C100's eMMC can be flashed with NVIDIA's own \`flash.sh\` from a stock R32.7.6 BSP, without building anything:
-
-          \`\`\`bash
-          tar xzf $BOOT_FILES_NAME.tar.gz && cd $BOOT_FILES_NAME
-          ./install.sh verify
-          ./install.sh bsp /path/to/Linux_for_Tegra     # then: sudo ./flash.sh jetson-nano-emmc mmcblk0p1
-          ./install.sh data /mnt/c100-emmc              # APP partition, mounted over "ums 0 0"
-          \`\`\`
-
-          Its README has the full procedure, including bootloader-only updates. \`$deb\` is the c100-bootupd updater package the image installs; on a running R32.7.x board it writes the C100 bootloader to eMMC and powers off. \`$UBOOT_SOURCE_NAME.tar.xz\` is the corresponding U-Boot source (NVIDIA L4T U-Boot plus the C100 patches). Not tested on hardware.
-
-          ## Contents
-
-          - NVIDIA Jetson Linux $JETSON_LINUX_RELEASE BSP and sample root filesystem, with the PCN211181 overlay (\`nvidia-archives.sha256\` lists the exact archives).
-          - [c100-bootupd](https://github.com/LetsOKdo/c100-bootupd) $C100_BOOTUPD_VERSION at \`${C100_BOOTUPD_COMMIT:0:12}\` (GPL-3.0-or-later) with the patches in \`patches/c100-bootupd/\`, by ZHANG Yuntian (Radxa) and LetsOKdo.
-
-          ## License
-
-          This image contains NVIDIA software distributed under the **NVIDIA Tegra Software License Agreement**, attached as \`NVIDIA-Tegra-Software-License-Agreement.txt\`. By downloading or using the image you agree to its terms. NVIDIA binaries are unmodified. Files changed or added by this builder in the root filesystem:
-
-          - \`/boot/extlinux/extlinux.conf\`: root device set to \`/dev/mmcblk0p1\`;
-          - added: the \`c100-bootupd\` package, its systemd units, \`/etc/nv_boot_control.conf\`, \`nv_boot_control.service\`, two C100 device-tree overlays in \`/boot\`, \`/u-boot-preboot.scr\` and \`/etc/c100-image-release\`.
-
-          In the boot files bundle and the c100-bootupd package, U-Boot is GPL-2.0-or-later (corresponding source attached as \`$UBOOT_SOURCE_NAME.tar.xz\`) and the boot data comes from c100-bootupd. The signed LNX image is produced with NVIDIA's flash tools; the NVIDIA license above covers any NVIDIA content in it.
-
-          Other components keep their own licenses (Ubuntu packages, GPL-3.0-or-later for c100-bootupd). The builder scripts are MIT.
+          $checksums
           NOTES
           cat "$BUILD_ROOT/notes.md"
 
@@ -198,7 +168,7 @@ jobs:
           DRAFT: ${{ github.event.inputs.draft || 'false' }}
         run: |
           source config/release.env
-          flags=(--title "C100 Jetson Linux $JETSON_LINUX_RELEASE image $TAG" --notes-file "$BUILD_ROOT/notes.md")
+          flags=(--title "C100 Jetson Linux $JETSON_LINUX_RELEASE $TAG" --notes-file "$BUILD_ROOT/notes.md")
           [[ "$DRAFT" == true ]] && flags+=(--draft)
           git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || flags+=(--target "$GITHUB_SHA")
           gh release create "$TAG" "${flags[@]}" "$BUILD_ROOT"/assets/*

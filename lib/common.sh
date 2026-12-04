@@ -52,3 +52,55 @@ utc_timestamp() {
         date -u +'%Y-%m-%dT%H:%M:%SZ'
     fi
 }
+
+# Deterministic tar: same inputs, same archive bytes.
+reproducible_tar() {
+    local epoch="${SOURCE_DATE_EPOCH:-$(git -C "$PROJECT_ROOT" log -1 --format=%ct 2>/dev/null || date +%s)}"
+    tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
+        --mode='u+rwX,go+rX,go-w' \
+        --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime "$@"
+}
+
+# Write SHA256SUMS for every file under a directory (paths relative to it).
+write_tree_checksums() {
+    local directory="$1" temporary
+    temporary="$(mktemp)"
+    (
+        cd "$directory" || exit 1
+        find . -type f ! -name SHA256SUMS -printf '%P\0' | LC_ALL=C sort -z | xargs -0 sha256sum
+    ) > "$temporary"
+    install -m 0644 "$temporary" "$directory/SHA256SUMS"
+    rm -f -- "$temporary"
+}
+
+builder_commit() {
+    git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null || printf 'unknown'
+}
+
+output_artifact_names() {
+    printf '%s\n' "$IMAGE_NAME.xz" "$IMAGE_NAME" "$FLASH_KIT_NAME.tar.xz" \
+        "$BOOT_FILES_NAME.tar.gz" "$UBOOT_SOURCE_NAME.tar.xz" "$NVIDIA_LICENSE_NAME"
+}
+
+# Each build starts from an empty set of artifacts, so SHA256SUMS and the
+# output directory describe only that build.
+clear_output_artifacts() {
+    local name
+    while IFS= read -r name; do
+        rm -f -- "${OUTPUT_DIR:?}/$name"
+    done < <(output_artifact_names)
+    rm -f -- "$OUTPUT_DIR/SHA256SUMS"
+}
+
+write_output_checksums() {
+    local name names=() temporary
+    while IFS= read -r name; do
+        if [[ -f "$OUTPUT_DIR/$name" ]]; then
+            names+=("$name")
+        fi
+    done < <(output_artifact_names)
+    temporary="$(mktemp)"
+    (cd "$OUTPUT_DIR" && sha256sum "${names[@]}") > "$temporary"
+    install -m 0644 "$temporary" "$OUTPUT_DIR/SHA256SUMS"
+    rm -f -- "$temporary"
+}

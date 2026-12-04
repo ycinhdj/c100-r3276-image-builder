@@ -17,6 +17,8 @@ source "$PROJECT_ROOT/lib/upstream.sh"
 source "$PROJECT_ROOT/lib/image.sh"
 # shellcheck source=lib/bootfiles.sh
 source "$PROJECT_ROOT/lib/bootfiles.sh"
+# shellcheck source=lib/flashkit.sh
+source "$PROJECT_ROOT/lib/flashkit.sh"
 
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$PROJECT_ROOT/downloads}"
 WORK_DIR="${WORK_DIR:-$HOME/.cache/$PROJECT_NAME}"
@@ -31,10 +33,14 @@ SKIP_DOWNLOAD=0
 FORCE_DOWNLOAD=0
 CLEAN=0
 KEEP_RAW=1
+FLASH_KIT=1
 
 usage() {
     cat <<USAGE
-OKdo Nano C100 Jetson Linux image builder $PROJECT_VERSION
+OKdo Nano C100 Jetson Linux R32.7.6 builder $PROJECT_VERSION
+
+Builds the microSD image, the eMMC flash kit, the C100 boot files and the
+U-Boot source archive into the output directory.
 
 Usage:
   bash ./build.sh [options]
@@ -46,11 +52,12 @@ Options:
   --accept-nvidia-license  Confirm acceptance of NVIDIA's applicable terms.
   --install-deps           Install required Ubuntu packages.
   --download-only          Download and validate release archives, then exit.
-  --prepare-only           Prepare the BSP, updater package and boot files without an SD image.
+  --prepare-only           Prepare the BSP and build the boot files only.
   --skip-download          Use local archives without network access.
   --force-download         Redownload all NVIDIA archives.
   --clean                  Recreate the build workspace.
-  --no-raw                 Retain only the compressed .img.xz artifact.
+  --no-raw                 Keep only the compressed .img.xz, not the raw image.
+  --no-flash-kit           Skip the eMMC flash kit (saves time and ~15 GB).
   --jobs N                 Set parallel build jobs (default: $JOBS).
   --work-dir PATH          Set the build workspace.
   --downloads PATH         Set the archive directory.
@@ -70,6 +77,7 @@ while (($#)); do
         --force-download) FORCE_DOWNLOAD=1 ;;
         --clean) CLEAN=1 ;;
         --no-raw) KEEP_RAW=0 ;;
+        --no-flash-kit) FLASH_KIT=0 ;;
         --jobs)
             need_option_value "$@"
             shift
@@ -128,13 +136,14 @@ fi
 
 require_commands \
     git make sudo tar dpkg-deb xz losetup mount umount partprobe mountpoint \
-    nproc install find sort cut ln cp xargs gzip python3 aarch64-linux-gnu-gcc
+    nproc install find sort cut ln cp xargs gzip lbzip2 python3 aarch64-linux-gnu-gcc
 
 if ((CLEAN)); then
     log "Recreating the build workspace"
     safe_remove_tree "$WORK_DIR"
 fi
 mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
+clear_output_artifacts
 
 prepare_arm64_emulator
 ensure_arm64_binfmt
@@ -145,19 +154,23 @@ stage_nvidia_archives
 prepare_rootfs
 build_updater_package
 create_boot_files
+install -m 0644 "$DOWNLOAD_DIR/$NVIDIA_LICENSE_NAME" "$OUTPUT_DIR/"
 
 if ((PREPARE_ONLY)); then
+    write_output_checksums
     log "Preparation complete"
     printf 'Workspace: %s\n' "$REPO_DIR"
-    printf 'Updater package: %s\n' "$UPDATER_DEB"
-    printf 'Boot files: %s\n' "$BOOT_FILES_ARCHIVE"
+    printf 'Boot files: %s\n' "$OUTPUT_DIR/$BOOT_FILES_NAME.tar.gz"
     exit 0
 fi
 
 create_sd_image
+# After the image: flash.sh writes into the shared BSP root filesystem.
+if ((FLASH_KIT)); then
+    create_flash_kit
+fi
+write_output_checksums
 
 log "Build complete"
-printf 'Output directory: %s\n' "$OUTPUT_DIR"
-printf 'Compressed image: %s\n' "$XZ_IMAGE"
-printf 'Checksum: %s\n' "$XZ_IMAGE.sha256"
-printf 'Boot files: %s\n' "$BOOT_FILES_ARCHIVE"
+printf 'Output: %s\n' "$OUTPUT_DIR"
+(cd "$OUTPUT_DIR" && awk '{print "  " $2}' SHA256SUMS)

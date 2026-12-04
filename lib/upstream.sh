@@ -72,7 +72,7 @@ stage_nvidia_archives() {
 
 rootfs_state_key() {
     {
-        printf '%s\n' "$C100_BOOTUPD_COMMIT"
+        printf '%s\n' "$C100_BOOTUPD_COMMIT" "overlay-after-apply-binaries"
         sha256sum \
             "$DOWNLOAD_DIR/$BSP_NAME" \
             "$DOWNLOAD_DIR/$ROOTFS_NAME" \
@@ -96,6 +96,10 @@ prepare_rootfs() {
     chmod +x "$REPO_DIR/init-jetpack"
     (cd "$REPO_DIR" && ./init-jetpack)
     [[ -d "$REPO_DIR/Linux_for_Tegra/rootfs" ]] || die "Jetson Linux root filesystem preparation failed."
+    # init-jetpack extracts the PCN211181 overlay before apply_binaries.sh,
+    # which then reinstalls the stock device trees in rootfs/boot. NVIDIA's
+    # overlay README applies it after apply_binaries.sh: do that again here.
+    sudo tar -xpf "$REPO_DIR/$OVERLAY_NAME" -C "$REPO_DIR" Linux_for_Tegra
     write_state "$marker" "$expected"
 }
 

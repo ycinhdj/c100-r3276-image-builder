@@ -58,8 +58,31 @@ License: $NVIDIA_LICENSE_PAGE"
     ok "Saved: $destination ($(du -h "$destination" | awk '{print $1}'))"
 }
 
+license_is_valid() {
+    local path="$1"
+    [[ -s "$path" ]] && grep -q 'NVIDIA' "$path" 2>/dev/null && ! grep -qi '<html' "$path"
+}
+
+# NVIDIA's license must travel with every release asset that contains NVIDIA
+# software, so it is fetched once with the archives and reused offline.
+download_license() {
+    local destination="$DOWNLOAD_DIR/$NVIDIA_LICENSE_NAME"
+    if ((FORCE_DOWNLOAD == 0)) && license_is_valid "$destination"; then
+        ok "License available: $NVIDIA_LICENSE_NAME"
+        return
+    fi
+    ((ACCEPT_NVIDIA_LICENSE)) || die "NVIDIA's license text is missing. Rerun with --accept-nvidia-license."
+    log "Downloading $NVIDIA_LICENSE_NAME"
+    curl --location --fail --show-error --retry 5 --retry-delay 3 \
+        --user-agent "$PROJECT_NAME/$PROJECT_VERSION" \
+        --output "$destination.part" "$NVIDIA_LICENSE_PAGE" || die "Download failed for $NVIDIA_LICENSE_NAME."
+    license_is_valid "$destination.part" || die "The response for $NVIDIA_LICENSE_NAME is not the license text."
+    mv -f -- "$destination.part" "$destination"
+}
+
 download_archives() {
     mkdir -p "$DOWNLOAD_DIR"
+    download_license
     download_archive "$BSP_NAME" "$BSP_URL" "$BSP_MIN_BYTES"
     download_archive "$ROOTFS_NAME" "$ROOTFS_URL" "$ROOTFS_MIN_BYTES"
     download_archive "$SOURCES_NAME" "$SOURCES_URL" "$SOURCES_MIN_BYTES"
@@ -84,6 +107,8 @@ validate_archives() {
         die "Missing or invalid archive: $DOWNLOAD_DIR/$ROOTFS_NAME"
     archive_is_valid "$DOWNLOAD_DIR/$SOURCES_NAME" "$SOURCES_MIN_BYTES" || \
         die "Missing or invalid archive: $DOWNLOAD_DIR/$SOURCES_NAME"
+    license_is_valid "$DOWNLOAD_DIR/$NVIDIA_LICENSE_NAME" || \
+        die "Missing $DOWNLOAD_DIR/$NVIDIA_LICENSE_NAME. Run once without --skip-download."
     resolve_overlay_archive
 }
 
