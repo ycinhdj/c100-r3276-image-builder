@@ -15,6 +15,24 @@ Jetson Nano, with the C100 patched U-Boot and one extra C100 step at the end.
 > **Not tested on hardware.** The steps follow the upstream
 > [c100-bootupd](https://github.com/LetsOKdo/c100-bootupd) instructions.
 
+## Without building
+
+Each [release](https://github.com/ycinhdj/c100-r3276-image-builder/releases)
+has `c100-boot-files-r32.7.6.tar.gz`, built by GitHub Actions together with the
+image. It holds the patched U-Boot and the C100 boot data, so steps 1 and 2
+below can be replaced by NVIDIA's stock BSP setup plus one command:
+
+```bash
+tar xzf c100-boot-files-r32.7.6.tar.gz && cd c100-boot-files-r32.7.6
+./install.sh verify
+./install.sh bsp /path/to/Linux_for_Tegra
+```
+
+Then flash with `sudo ./flash.sh jetson-nano-emmc mmcblk0p1` from
+`Linux_for_Tegra` (step 4), and in step 5 use
+`./install.sh data /mnt/c100-emmc` instead of `make flash-data`. The bundle's
+`README.md` has the whole procedure, including the BSP download.
+
 ## What you need
 
 - An x86-64 Ubuntu host (20.04 recommended) with at least 50 GB free on a

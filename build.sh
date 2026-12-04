@@ -15,6 +15,8 @@ source "$PROJECT_ROOT/lib/downloads.sh"
 source "$PROJECT_ROOT/lib/upstream.sh"
 # shellcheck source=lib/image.sh
 source "$PROJECT_ROOT/lib/image.sh"
+# shellcheck source=lib/bootfiles.sh
+source "$PROJECT_ROOT/lib/bootfiles.sh"
 
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-$PROJECT_ROOT/downloads}"
 WORK_DIR="${WORK_DIR:-$HOME/.cache/$PROJECT_NAME}"
@@ -44,7 +46,7 @@ Options:
   --accept-nvidia-license  Confirm acceptance of NVIDIA's applicable terms.
   --install-deps           Install required Ubuntu packages.
   --download-only          Download and validate release archives, then exit.
-  --prepare-only           Prepare the BSP and updater package without an SD image.
+  --prepare-only           Prepare the BSP, updater package and boot files without an SD image.
   --skip-download          Use local archives without network access.
   --force-download         Redownload all NVIDIA archives.
   --clean                  Recreate the build workspace.
@@ -126,7 +128,7 @@ fi
 
 require_commands \
     git make sudo tar dpkg-deb xz losetup mount umount partprobe mountpoint \
-    nproc install find sort cut ln cp python3 aarch64-linux-gnu-gcc
+    nproc install find sort cut ln cp xargs gzip python3 aarch64-linux-gnu-gcc
 
 if ((CLEAN)); then
     log "Recreating the build workspace"
@@ -142,11 +144,13 @@ stage_arm64_emulator
 stage_nvidia_archives
 prepare_rootfs
 build_updater_package
+create_boot_files
 
 if ((PREPARE_ONLY)); then
     log "Preparation complete"
     printf 'Workspace: %s\n' "$REPO_DIR"
-    printf 'Updater package: %s\n' "$DEB_FILE"
+    printf 'Updater package: %s\n' "$UPDATER_DEB"
+    printf 'Boot files: %s\n' "$BOOT_FILES_ARCHIVE"
     exit 0
 fi
 
@@ -156,3 +160,4 @@ log "Build complete"
 printf 'Output directory: %s\n' "$OUTPUT_DIR"
 printf 'Compressed image: %s\n' "$XZ_IMAGE"
 printf 'Checksum: %s\n' "$XZ_IMAGE.sha256"
+printf 'Boot files: %s\n' "$BOOT_FILES_ARCHIVE"

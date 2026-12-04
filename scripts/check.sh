@@ -9,7 +9,7 @@ cd "$ROOT"
 # shellcheck source=config/release.env
 source config/release.env
 
-scripts=(build.sh lib/*.sh scripts/*.sh)
+scripts=(build.sh lib/*.sh scripts/*.sh boot-files/*.sh)
 patches=("$ROOT"/patches/c100-bootupd/*.patch)
 
 for script in "${scripts[@]}"; do

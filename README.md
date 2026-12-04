@@ -49,6 +49,13 @@ They are built by GitHub Actions
 below, and include SHA-256 checksums and NVIDIA's license agreement, which
 applies to the NVIDIA software in the image. To build it yourself, read on.
 
+Each release also carries the **C100 boot files** on their own
+(`c100-boot-files-r32.7.6.tar.gz`): the patched U-Boot, the signed LNX image and
+the C100 boot data, with an `install.sh` helper. With them a C100's eMMC can be
+flashed with NVIDIA's own `flash.sh` from a stock R32.7.6 BSP, without building
+anything (see the README inside, or [`docs/EMMC.md`](docs/EMMC.md#without-building)).
+The release also has the `c100-bootupd` package and the U-Boot source.
+
 ## Requirements
 
 - An x86-64 Ubuntu host. 20.04 is recommended, since that is NVIDIA's reference
@@ -73,6 +80,9 @@ c100-jetson-linux-r32.7.6.img          (omitted with --no-raw)
 c100-jetson-linux-r32.7.6.img.sha256
 c100-jetson-linux-r32.7.6.img.xz
 c100-jetson-linux-r32.7.6.img.xz.sha256
+c100-boot-files-r32.7.6.tar.gz          (+ .sha256) U-Boot and boot data for flash.sh
+c100-u-boot-source-r32.7.6.tar.xz       (+ .sha256) U-Boot source for those binaries
+c100-bootupd_0.2.0_all.deb              (+ .sha256) the C100 bootloader updater
 ```
 
 Flash the `.img.xz` with any image writer that handles XZ (balenaEtcher,
@@ -84,7 +94,7 @@ Other useful options (`bash ./build.sh --help` lists all of them):
 | --- | --- |
 | `--download-only` | Fetch and validate the NVIDIA archives, then stop. |
 | `--skip-download` | Build offline from archives already in `downloads/`. |
-| `--prepare-only` | Prepare the BSP and updater package without making an image. |
+| `--prepare-only` | Prepare the BSP, updater package and boot files without making an image. |
 | `--no-raw` | Keep only the compressed image. |
 | `--jobs N`, `--work-dir`, `--downloads`, `--output` | Tune parallelism and paths. |
 
@@ -132,6 +142,8 @@ lib/host.sh         host checks, dependencies, ARM64 emulation (qemu/binfmt)
 lib/downloads.sh    NVIDIA archive download and validation
 lib/upstream.sh     pinned c100-bootupd checkout, patches, BSP, U-Boot, .deb
 lib/image.sh        SD image creation, C100 payload install, compression
+lib/bootfiles.sh    boot files bundle (U-Boot, LNX image, boot data) and U-Boot source
+boot-files/         install.sh and README.md shipped inside the boot files bundle
 patches/            patches applied to the pinned c100-bootupd commit
 docs/               EMMC.md (full eMMC reinstall), BOOT-ORDER.md (microSD vs eMMC)
 scripts/check.sh    shellcheck + checks that the patches still apply (used by CI)
@@ -142,8 +154,8 @@ scripts/check.sh    shellcheck + checks that the patches still apply (used by CI
 The pipeline: validate the host, download the archives, check out
 `c100-bootupd` at the pinned commit and apply the patches, run its
 `init-jetpack`, build the patched U-Boot and the signed `c100-bootupd` package,
-create the SD image with NVIDIA's tool, then install the updater, boot-control
-config and overlays into the image.
+package the boot files, create the SD image with NVIDIA's tool, then install
+the updater, boot-control config and overlays into the image.
 
 ### Patches to upstream
 
@@ -171,4 +183,5 @@ Thanks to the people who did the original work:
 
 The builder scripts are released under the [MIT License](LICENSE).
 `c100-bootupd` and the patches in `patches/c100-bootupd/` (which modify it) are
-GPL-3.0-or-later. NVIDIA archives remain under NVIDIA's license terms.
+GPL-3.0-or-later. The U-Boot in the boot files is GPL-2.0-or-later; its source
+is published with each release. NVIDIA archives remain under NVIDIA's license terms.

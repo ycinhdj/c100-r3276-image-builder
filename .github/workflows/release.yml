@@ -90,6 +90,11 @@ jobs:
 
           mv "$out/$IMAGE_NAME.xz" "$out/$IMAGE_NAME.xz.sha256" "$assets/"
           [[ -f "$out/$IMAGE_NAME.sha256" ]] && mv "$out/$IMAGE_NAME.sha256" "$assets/"
+          # Boot files for flashing eMMC with NVIDIA's flash.sh, the U-Boot
+          # source they are built from, and the c100-bootupd package.
+          mv "$out/$BOOT_FILES_NAME.tar.gz" "$out/$BOOT_FILES_NAME.tar.gz.sha256" \
+             "$out/$UBOOT_SOURCE_NAME.tar.xz" "$out/$UBOOT_SOURCE_NAME.tar.xz.sha256" \
+             "$out"/c100-bootupd_*_all.deb "$out"/c100-bootupd_*_all.deb.sha256 "$assets/"
           cp "$BUILD_ROOT/downloads/downloaded-files.sha256" "$assets/nvidia-archives.sha256"
           curl -fsSL "$NVIDIA_LICENSE_PAGE" -o "$assets/NVIDIA-Tegra-Software-License-Agreement.txt"
 
@@ -109,6 +114,10 @@ jobs:
           assets="$BUILD_ROOT/assets"
           xz_sha=$(awk '{print $1}' "$assets/$IMAGE_NAME.xz.sha256")
           raw_sha=$(awk '{print $1}' "$assets/$IMAGE_NAME.sha256" 2>/dev/null || true)
+          boot_sha=$(awk '{print $1}' "$assets/$BOOT_FILES_NAME.tar.gz.sha256")
+          src_sha=$(awk '{print $1}' "$assets/$UBOOT_SOURCE_NAME.tar.xz.sha256")
+          deb=$(cd "$assets" && ls c100-bootupd_*_all.deb)
+          deb_sha=$(awk '{print $1}' "$assets/$deb.sha256")
           if [[ "${SPLIT:-0}" == 1 ]]; then
             get="The image is split into parts because of GitHub's 2 GiB file limit. Download every \`$IMAGE_NAME.xz.partNN\` file, then join them:
 
@@ -138,6 +147,9 @@ jobs:
           | --- | --- |
           | \`$IMAGE_NAME.xz\` | \`$xz_sha\` |
           | \`$IMAGE_NAME\` (uncompressed) | \`${raw_sha:-n/a}\` |
+          | \`$BOOT_FILES_NAME.tar.gz\` | \`$boot_sha\` |
+          | \`$UBOOT_SOURCE_NAME.tar.xz\` | \`$src_sha\` |
+          | \`$deb\` | \`$deb_sha\` |
 
           ## First boot
 
@@ -148,6 +160,19 @@ jobs:
           > Only for the OKdo Nano C100 / Jetson Nano (T210). Back up eMMC data first.
 
           The JetPack SDK components (CUDA, cuDNN, TensorRT, VPI, DeepStream) are not preinstalled. Add them after the first boot with \`sudo apt update && sudo apt install nvidia-jetpack\`. The microSD card boots before eMMC; see [docs/BOOT-ORDER.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/BOOT-ORDER.md) to run a system from eMMC, from microSD or both.
+
+          ## Boot files for direct eMMC flashing
+
+          \`$BOOT_FILES_NAME.tar.gz\` holds the patched C100 U-Boot, the signed LNX image and the C100 boot data (device-tree overlays, U-Boot preboot script, \`nv_boot_control\` files), built in the same run as the image. With it, a C100's eMMC can be flashed with NVIDIA's own \`flash.sh\` from a stock R32.7.6 BSP, without building anything:
+
+          \`\`\`bash
+          tar xzf $BOOT_FILES_NAME.tar.gz && cd $BOOT_FILES_NAME
+          ./install.sh verify
+          ./install.sh bsp /path/to/Linux_for_Tegra     # then: sudo ./flash.sh jetson-nano-emmc mmcblk0p1
+          ./install.sh data /mnt/c100-emmc              # APP partition, mounted over "ums 0 0"
+          \`\`\`
+
+          Its README has the full procedure, including bootloader-only updates. \`$deb\` is the c100-bootupd updater package the image installs; on a running R32.7.x board it writes the C100 bootloader to eMMC and powers off. \`$UBOOT_SOURCE_NAME.tar.xz\` is the corresponding U-Boot source (NVIDIA L4T U-Boot plus the C100 patches). Not tested on hardware.
 
           ## Contents
 
@@ -160,6 +185,8 @@ jobs:
 
           - \`/boot/extlinux/extlinux.conf\`: root device set to \`/dev/mmcblk0p1\`;
           - added: the \`c100-bootupd\` package, its systemd units, \`/etc/nv_boot_control.conf\`, \`nv_boot_control.service\`, two C100 device-tree overlays in \`/boot\`, \`/u-boot-preboot.scr\` and \`/etc/c100-image-release\`.
+
+          In the boot files bundle and the c100-bootupd package, U-Boot is GPL-2.0-or-later (corresponding source attached as \`$UBOOT_SOURCE_NAME.tar.xz\`) and the boot data comes from c100-bootupd. The signed LNX image is produced with NVIDIA's flash tools; the NVIDIA license above covers any NVIDIA content in it.
 
           Other components keep their own licenses (Ubuntu packages, GPL-3.0-or-later for c100-bootupd). The builder scripts are MIT.
           NOTES
